@@ -137,8 +137,12 @@ export async function fetchPaginated<T>(
   return unwrapPaginatedResponse(data);
 }
 
-export async function postData<TReq, TRes>(path: string, body: TReq): Promise<TRes> {
-  const { data } = await api.post<ApiResponse<TRes>>(path, body);
+export async function postData<TReq, TRes>(
+  path: string,
+  body: TReq,
+  headers?: Record<string, string>
+): Promise<TRes> {
+  const { data } = await api.post<ApiResponse<TRes>>(path, body, { headers });
   return unwrapResponse(data);
 }
 

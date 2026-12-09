@@ -76,8 +76,16 @@ export function listTransactions(params: {
   return fetchPaginated<TransactionItem>("/transactions", params);
 }
 
+function idempotencyHeaders(): Record<string, string> {
+  const key =
+    typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+      ? crypto.randomUUID()
+      : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  return { "Idempotency-Key": key };
+}
+
 export function createTransaction(input: CreateTransactionInput): Promise<TransactionItem> {
-  return postData<CreateTransactionInput, TransactionItem>("/transactions", input);
+  return postData<CreateTransactionInput, TransactionItem>("/transactions", input, idempotencyHeaders());
 }
 
 export function updateTransaction(
@@ -88,21 +96,23 @@ export function updateTransaction(
 }
 
 export function submitTransaction(id: string): Promise<TransactionItem> {
-  return postData<Record<string, never>, TransactionItem>(`/transactions/${id}/submit`, {});
+  return postData<Record<string, never>, TransactionItem>(`/transactions/${id}/submit`, {}, idempotencyHeaders());
 }
 
 export function approveTransaction(id: string): Promise<TransactionItem> {
-  return postData<Record<string, never>, TransactionItem>(`/transactions/${id}/approve`, {});
+  return postData<Record<string, never>, TransactionItem>(`/transactions/${id}/approve`, {}, idempotencyHeaders());
 }
 
 export function rejectTransaction(id: string, reason: string): Promise<TransactionItem> {
-  return postData<{ reason: string }, TransactionItem>(`/transactions/${id}/reject`, {
-    reason,
-  });
+  return postData<{ reason: string }, TransactionItem>(
+    `/transactions/${id}/reject`,
+    { reason },
+    idempotencyHeaders()
+  );
 }
 
 export function cancelTransaction(id: string): Promise<TransactionItem> {
-  return postData<Record<string, never>, TransactionItem>(`/transactions/${id}/cancel`, {});
+  return postData<Record<string, never>, TransactionItem>(`/transactions/${id}/cancel`, {}, idempotencyHeaders());
 }
 
 export function deleteTransaction(id: string): Promise<void> {
