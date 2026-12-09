@@ -1,0 +1,221 @@
+"use client";
+
+import { useState, useEffect, useCallback } from "react";
+import {
+  useReactTable,
+  getCoreRowModel,
+  getPaginationRowModel,
+  flexRender,
+  type ColumnDef,
+  type SortingState,
+} from "@tanstack/react-table";
+import { ChevronLeft, ChevronRight, ArrowUpDown, Search } from "lucide-react";
+import { Button } from "./button";
+
+interface ServerPagination {
+  page: number;
+  pageSize: number;
+  total: number;
+  onPageChange: (page: number) => void;
+  onPageSizeChange?: (pageSize: number) => void;
+}
+
+interface DataTableProps<TData, TValue> {
+  columns: ColumnDef<TData, TValue>[];
+  data: TData[];
+  isLoading?: boolean;
+  searchPlaceholder?: string;
+  emptyMessage?: string;
+  onSearch?: (search: string) => void;
+  onSortChange?: (columnId: string, direction: "asc" | "desc" | null) => void;
+  filtersNode?: React.ReactNode;
+  serverPagination?: ServerPagination;
+}
+
+export function DataTable<TData, TValue>({
+  columns,
+  data,
+  isLoading,
+  searchPlaceholder = "Search...",
+  emptyMessage = "No records found.",
+  onSearch,
+  onSortChange,
+  filtersNode,
+  serverPagination,
+}: DataTableProps<TData, TValue>) {
+  const [searchInput, setSearchInput] = useState("");
+  const [sorting, setSorting] = useState<SortingState>([]);
+
+  useEffect(() => {
+    if (!onSearch) return;
+    const timer = setTimeout(() => onSearch(searchInput), 300);
+    return () => clearTimeout(timer);
+  }, [searchInput, onSearch]);
+
+  const handleSortChange = useCallback(
+    (updater: SortingState | ((old: SortingState) => SortingState)) => {
+      const next = typeof updater === "function" ? updater(sorting) : updater;
+      setSorting(next);
+      if (onSortChange) {
+        if (next.length > 0) {
+          onSortChange(next[0].id, next[0].desc ? "desc" : "asc");
+        } else {
+          onSortChange("", null);
+        }
+      }
+    },
+    [sorting, onSortChange]
+  );
+
+  // eslint-disable-next-line react-hooks/incompatible-library
+  const table = useReactTable({
+    data,
+    columns,
+    getCoreRowModel: getCoreRowModel(),
+    getPaginationRowModel: getPaginationRowModel(),
+    onSortingChange: handleSortChange,
+    state: {
+      sorting,
+      ...(serverPagination
+        ? {
+            pagination: {
+              pageIndex: Math.max(0, serverPagination.page - 1),
+              pageSize: serverPagination.pageSize,
+            },
+          }
+        : {}),
+    },
+    manualSorting: true,
+    ...(serverPagination
+      ? {
+          manualPagination: true,
+          pageCount: Math.max(
+            1,
+            Math.ceil(serverPagination.total / serverPagination.pageSize)
+          ),
+        }
+      : {}),
+  });
+
+  const pageCount = table.getPageCount();
+  const currentPageIndex = table.getState().pagination.pageIndex;
+
+  return (
+    <div className="space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-2 flex-1">
+          {onSearch && (
+            <div className="relative w-full max-w-xs">
+              <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+              <input
+                type="text"
+                value={searchInput}
+                onChange={(e) => setSearchInput(e.target.value)}
+                placeholder={searchPlaceholder}
+                className="h-9 w-full rounded-md border border-slate-300 bg-white pl-9 pr-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-rose-500 focus:outline-none"
+              />
+            </div>
+          )}
+          {filtersNode}
+        </div>
+      </div>
+
+      <div className="overflow-x-auto rounded-lg border border-slate-200 bg-white shadow-sm">
+        <table className="w-full text-left text-sm">
+          <thead className="border-b border-slate-200 bg-slate-50 text-xs font-semibold uppercase tracking-wider text-slate-600">
+            {table.getHeaderGroups().map((hg) => (
+              <tr key={hg.id}>
+                {hg.headers.map((header) => {
+                  const canSort = header.column.getCanSort();
+                  return (
+                    <th key={header.id} className="px-4 py-3 whitespace-nowrap">
+                      {header.isPlaceholder ? null : canSort ? (
+                        <button
+                          type="button"
+                          onClick={header.column.getToggleSortingHandler()}
+                          className="inline-flex items-center gap-1 hover:text-slate-900 cursor-pointer"
+                        >
+                          {flexRender(
+                            header.column.columnDef.header,
+                            header.getContext()
+                          )}
+                          <ArrowUpDown className="h-3.5 w-3.5 text-slate-400" />
+                        </button>
+                      ) : (
+                        flexRender(
+                          header.column.columnDef.header,
+                          header.getContext()
+                        )
+                      )}
+                    </th>
+                  );
+                })}
+              </tr>
+            ))}
+          </thead>
+          <tbody className="divide-y divide-slate-100">
+            {isLoading ? (
+              <tr>
+                <td
+                  colSpan={columns.length}
+                  className="px-4 py-8 text-center text-sm text-slate-500"
+                >
+                  Loading records...
+                </td>
+              </tr>
+            ) : table.getRowModel().rows.length === 0 ? (
+              <tr>
+                <td
+                  colSpan={columns.length}
+                  className="px-4 py-8 text-center text-sm text-slate-500"
+                >
+                  {emptyMessage}
+                </td>
+              </tr>
+            ) : (
+              table.getRowModel().rows.map((row) => (
+                <tr key={row.id} className="hover:bg-slate-50/80 transition-colors">
+                  {row.getVisibleCells().map((cell) => (
+                    <td key={cell.id} className="px-4 py-3 text-slate-700">
+                      {flexRender(cell.column.columnDef.cell, cell.getContext())}
+                    </td>
+                  ))}
+                </tr>
+              ))
+            )}
+          </tbody>
+        </table>
+      </div>
+
+      {serverPagination && (
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
+          <div>
+            Showing page <span className="font-semibold">{currentPageIndex + 1}</span>{" "}
+            of <span className="font-semibold">{pageCount}</span> ({serverPagination.total}{" "}
+            total)
+          </div>
+          <div className="flex items-center gap-2">
+            <Button
+              variant="secondary"
+              size="sm"
+              disabled={currentPageIndex <= 0}
+              onClick={() => serverPagination.onPageChange(currentPageIndex)}
+            >
+              <ChevronLeft className="h-4 w-4 mr-1" />
+              Prev
+            </Button>
+            <Button
+              variant="secondary"
+              size="sm"
+              disabled={currentPageIndex + 1 >= pageCount}
+              onClick={() => serverPagination.onPageChange(currentPageIndex + 2)}
+            >
+              Next
+              <ChevronRight className="h-4 w-4 ml-1" />
+            </Button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

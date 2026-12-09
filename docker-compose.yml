@@ -1,0 +1,14 @@
+services:
+  frontend:
+    build:
+      context: .
+      args:
+        API_BACKEND_URL: ${API_BACKEND_URL:-http://host.docker.internal:8080}
+    container_name: hokben-frontend
+    restart: unless-stopped
+    environment:
+      API_BACKEND_URL: ${API_BACKEND_URL:-http://host.docker.internal:8080}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    ports:
+      - "3000:3000"
