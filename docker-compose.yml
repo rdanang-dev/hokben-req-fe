@@ -1,14 +1,25 @@
 services:
   frontend:
+    image: ghcr.io/rdanang-dev/hokben-req-fe:${IMAGE_TAG:-main}
     build:
       context: .
       args:
         API_BACKEND_URL: ${API_BACKEND_URL:-http://host.docker.internal:8080}
     container_name: hokben-frontend
     restart: unless-stopped
+    labels:
+      - "com.centurylinklabs.watchtower.enable=true"
     environment:
       API_BACKEND_URL: ${API_BACKEND_URL:-http://host.docker.internal:8080}
     extra_hosts:
       - "host.docker.internal:host-gateway"
     ports:
       - "3000:3000"
+
+  watchtower:
+    image: containrrr/watchtower:latest
+    container_name: hokben-fe-watchtower
+    restart: unless-stopped
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    command: --label-enable --interval 60 --cleanup
