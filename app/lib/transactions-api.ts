@@ -1,4 +1,4 @@
-import { deleteData, fetchPaginated, postData, putData } from "./api";
+import { deleteData, fetchOne, fetchPaginated, postData, putData } from "./api";
 import type { PaginationMeta } from "./api-response";
 
 export type TransactionStatus =
@@ -13,6 +13,14 @@ export type TransactionCategory =
   | "reimbursement"
   | "vendor_payout"
   | "operational";
+
+export interface TransactionTimelineItem {
+  action: string;
+  actor_id: string;
+  actor_name?: string;
+  notes?: string;
+  created_at: string;
+}
 
 export interface TransactionItem {
   id: string;
@@ -33,6 +41,7 @@ export interface TransactionItem {
   decided_at?: string;
   created_at: string;
   updated_at: string;
+  timeline?: TransactionTimelineItem[];
 }
 
 export interface CreateTransactionInput {
@@ -74,6 +83,10 @@ export function listTransactions(params: {
   sort_dir?: string;
 }): Promise<{ items: TransactionItem[]; meta: PaginationMeta }> {
   return fetchPaginated<TransactionItem>("/transactions", params);
+}
+
+export function getTransaction(id: string): Promise<TransactionItem> {
+  return fetchOne<TransactionItem>(`/transactions/${id}`);
 }
 
 function idempotencyHeaders(): Record<string, string> {
