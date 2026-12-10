@@ -1,12 +1,17 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, keepPreviousData } from "@tanstack/react-query";
 import type { ColumnDef } from "@tanstack/react-table";
 import { DataTable } from "../../components/data-table";
+import { DateRangePicker } from "../../components/date-range-picker";
 import { HighlightText } from "../../components/highlight-text";
 import { TableFilters, type TableFilterDef } from "../../components/table-filters";
-import { listAuditLogs, type AuditLogItem } from "../../lib/transactions-api";
+import {
+  getAuditLogSummary,
+  listAuditLogs,
+  type AuditLogItem,
+} from "../../lib/transactions-api";
 
 const AUDIT_FILTERS: TableFilterDef[] = [
   {
@@ -37,18 +42,38 @@ export default function AuditLogsPage() {
   const [pageSize, setPageSize] = useState(20);
   const [search, setSearch] = useState("");
   const [filters, setFilters] = useState<Record<string, string>>({});
+  const [startDate, setStartDate] = useState("");
+  const [endDate, setEndDate] = useState("");
 
-  const { data, isLoading } = useQuery({
-    queryKey: ["audit-logs", page, pageSize, search, filters],
+  const { data: summaryData, isLoading: isSummaryLoading } = useQuery({
+    queryKey: ["audit-logs-summary"],
+    queryFn: getAuditLogSummary,
+  });
+
+  const CHUNK_SIZE = 100;
+  const offset = (page - 1) * pageSize;
+  const backendPage = Math.floor(offset / CHUNK_SIZE) + 1;
+
+  const { data, isLoading, isFetching } = useQuery({
+    queryKey: ["audit-logs", backendPage, search, filters, startDate, endDate],
+    placeholderData: keepPreviousData,
     queryFn: () =>
       listAuditLogs({
-        page,
-        per_page: pageSize,
+        page: backendPage,
+        per_page: CHUNK_SIZE,
         search: search || undefined,
         action: filters.action || undefined,
         resource_type: filters.resource_type || undefined,
+        start_date: startDate || undefined,
+        end_date: endDate || undefined,
       }),
   });
+
+  const visibleItems = useMemo(() => {
+    const items = data?.items ?? [];
+    const sliceStart = offset % CHUNK_SIZE;
+    return items.slice(sliceStart, sliceStart + pageSize);
+  }, [data, offset, pageSize]);
 
   const columns = useMemo<ColumnDef<AuditLogItem>[]>(
     () => [
@@ -126,28 +151,69 @@ export default function AuditLogsPage() {
         </p>
       </div>
 
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-7">
+        {isSummaryLoading
+          ? Array.from({ length: 7 }).map((_, idx) => (
+              <div
+                key={`audit-skeleton-${idx}`}
+                className="animate-pulse rounded-lg border border-slate-200 bg-white p-3"
+              >
+                <div className="h-3 w-16 rounded bg-slate-200" />
+                <div className="mt-2 h-5 w-14 rounded bg-slate-200" />
+              </div>
+            ))
+          : [
+              { label: "Total Logs", value: summaryData?.total ?? 0, color: "text-slate-900" },
+              { label: "Login", value: summaryData?.auth_login ?? 0, color: "text-blue-700" },
+              { label: "TX Create", value: summaryData?.tx_create ?? 0, color: "text-slate-700" },
+              { label: "TX Submit", value: summaryData?.tx_submit ?? 0, color: "text-amber-600" },
+              { label: "TX Approve", value: summaryData?.tx_approve ?? 0, color: "text-emerald-600" },
+              { label: "TX Reject", value: summaryData?.tx_reject ?? 0, color: "text-red-600" },
+              { label: "Access Denied", value: summaryData?.access_denied ?? 0, color: "text-rose-700" },
+            ].map((card) => (
+              <div key={card.label} className="rounded-lg border border-slate-200 bg-white p-3">
+                <p className="text-[11px] font-medium text-slate-500">{card.label}</p>
+                <p className={`mt-1 text-lg font-bold tabular-nums ${card.color}`}>
+                  {card.value.toLocaleString()}
+                </p>
+              </div>
+            ))}
+      </div>
+
       <DataTable
         columns={columns}
-        data={data?.items ?? []}
+        data={visibleItems}
         isLoading={isLoading}
+        isFetching={isFetching}
         searchPlaceholder="Search actor or action..."
         onSearch={(s) => {
           setSearch(s);
           setPage(1);
         }}
         filtersNode={
-          <TableFilters
-            filters={AUDIT_FILTERS}
-            values={filters}
-            onChange={(k, v) => {
-              setFilters((prev) => ({ ...prev, [k]: v }));
-              setPage(1);
-            }}
-            onClear={() => {
-              setFilters({});
-              setPage(1);
-            }}
-          />
+          <div className="flex flex-wrap items-center gap-2">
+            <TableFilters
+              filters={AUDIT_FILTERS}
+              values={filters}
+              onChange={(k, v) => {
+                setFilters((prev) => ({ ...prev, [k]: v }));
+                setPage(1);
+              }}
+              onClear={() => {
+                setFilters({});
+                setPage(1);
+              }}
+            />
+            <DateRangePicker
+              startDate={startDate}
+              endDate={endDate}
+              onChange={(s, e) => {
+                setStartDate(s);
+                setEndDate(e);
+                setPage(1);
+              }}
+            />
+          </div>
         }
         serverPagination={{
           page,

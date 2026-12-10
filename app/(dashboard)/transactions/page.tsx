@@ -1,12 +1,14 @@
 "use client";
 
 import { useMemo, useState, useCallback, type FormEvent } from "react";
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useInfiniteQuery, useMutation, useQueryClient, keepPreviousData } from "@tanstack/react-query";
 import type { ColumnDef } from "@tanstack/react-table";
 import { z } from "zod";
 import { Plus, Check, X, Send, Trash2, Pencil, Ban, Eye, Clock, CheckCircle2, XCircle } from "lucide-react";
 import { DataTable } from "../../components/data-table";
+import { DateRangePicker } from "../../components/date-range-picker";
 import { HighlightText } from "../../components/highlight-text";
+import { SearchableSelect } from "../../components/searchable-select";
 import { TableFilters, type TableFilterDef } from "../../components/table-filters";
 import { Button } from "../../components/button";
 import { useAuth } from "../../lib/auth-context";
@@ -17,6 +19,8 @@ import {
   createTransaction,
   deleteTransaction,
   getTransaction,
+  getTransactionSummary,
+  listTenants,
   listTransactions,
   rejectTransaction,
   submitTransaction,
@@ -74,6 +78,11 @@ export default function TransactionsPage() {
   const [pageSize, setPageSize] = useState(10);
   const [search, setSearch] = useState("");
   const [filters, setFilters] = useState<Record<string, string>>({});
+  const [tenantFilter, setTenantFilter] = useState("");
+  const [tenantLabel, setTenantLabel] = useState("");
+  const [tenantSearch, setTenantSearch] = useState("");
+  const [startDate, setStartDate] = useState("");
+  const [endDate, setEndDate] = useState("");
   const [sortBy, setSortBy] = useState<string>("created_at");
   const [sortDir, setSortDir] = useState<"asc" | "desc">("desc");
   const [actionError, setActionError] = useState<string | null>(null);
@@ -87,6 +96,9 @@ export default function TransactionsPage() {
   const [amount, setAmount] = useState("");
   const [formError, setFormError] = useState<string | null>(null);
   const [detailTxId, setDetailTxId] = useState<string | null>(null);
+  const [rejectTx, setRejectTx] = useState<TransactionItem | null>(null);
+  const [rejectReason, setRejectReason] = useState("");
+  const [rejectError, setRejectError] = useState<string | null>(null);
 
   const { data: detailTx, isLoading: isDetailLoading } = useQuery({
     queryKey: ["transaction-detail", detailTxId],
@@ -94,30 +106,80 @@ export default function TransactionsPage() {
     enabled: Boolean(detailTxId),
   });
 
-  const queryKey = ["transactions", page, pageSize, search, filters, sortBy, sortDir];
-  const { data, isLoading } = useQuery({
+  const isSuperadmin = (user?.roles ?? []).includes("superadmin");
+
+  const {
+    data: tenantsPages,
+    fetchNextPage: fetchNextTenants,
+    hasNextPage: hasMoreTenants,
+    isFetchingNextPage: isLoadingMoreTenants,
+  } = useInfiniteQuery({
+    queryKey: ["tenants-list", tenantSearch],
+    initialPageParam: 1,
+    queryFn: ({ pageParam }) =>
+      listTenants({ page: pageParam, per_page: 10, search: tenantSearch || undefined }),
+    getNextPageParam: (lastPage) =>
+      lastPage.meta.page < lastPage.meta.total_pages
+        ? lastPage.meta.page + 1
+        : undefined,
+    enabled: isSuperadmin,
+  });
+
+  const tenantOptions = useMemo(
+    () =>
+      (tenantsPages?.pages ?? [])
+        .flatMap((p) => p.items)
+        .map((t) => ({ value: t.id, label: t.name })),
+    [tenantsPages]
+  );
+
+  // Lazy 100-row chunk pagination: fetch 100 rows from backend and slice locally per pageSize.
+  const CHUNK_SIZE = 100;
+  const offset = (page - 1) * pageSize;
+  const backendPage = Math.floor(offset / CHUNK_SIZE) + 1;
+
+  const queryKey = ["transactions", backendPage, search, filters, tenantFilter, startDate, endDate, sortBy, sortDir];
+  const { data, isLoading, isFetching } = useQuery({
     queryKey,
+    placeholderData: keepPreviousData,
     queryFn: () =>
       listTransactions({
-        page,
-        per_page: pageSize,
+        page: backendPage,
+        per_page: CHUNK_SIZE,
+        tenant_id: tenantFilter || undefined,
         search: search || undefined,
         status: filters.status || undefined,
         category: filters.category || undefined,
+        start_date: startDate || undefined,
+        end_date: endDate || undefined,
         sort_by: sortBy || undefined,
         sort_dir: sortDir,
       }),
   });
 
-  const kpi = useMemo(() => {
+  const visibleItems = useMemo(() => {
     const items = data?.items ?? [];
-    return {
-      total: data?.meta.total ?? items.length,
-      pending: items.filter((i) => i.status === "pending").length,
-      approved: items.filter((i) => i.status === "approved").length,
-      drafts: items.filter((i) => i.status === "draft").length,
-    };
-  }, [data]);
+    const sliceStart = offset % CHUNK_SIZE;
+    return items.slice(sliceStart, sliceStart + pageSize);
+  }, [data, offset, pageSize]);
+
+  const { data: summaryData, isLoading: isSummaryLoading } = useQuery({
+    queryKey: ["transactions-summary", tenantFilter],
+    queryFn: () => getTransactionSummary(tenantFilter || undefined),
+  });
+
+  const kpi = useMemo(
+    () => ({
+      total: summaryData?.total ?? data?.meta.total ?? 0,
+      drafts: summaryData?.drafts ?? 0,
+      pending: summaryData?.pending ?? 0,
+      approved: summaryData?.approved ?? 0,
+      rejected: summaryData?.rejected ?? 0,
+      cancelled: summaryData?.cancelled ?? 0,
+      categories: summaryData?.categories ?? {},
+    }),
+    [summaryData, data]
+  );
 
   const openCreateModal = () => {
     setEditingTx(null);
@@ -239,6 +301,16 @@ export default function TransactionsPage() {
         ),
       },
       {
+        accessorKey: "tenant_name",
+        header: "Tenant",
+        enableSorting: false,
+        cell: ({ row }) => (
+          <span className="text-xs text-slate-600">
+            {row.original.tenant_name || row.original.tenant_id}
+          </span>
+        ),
+      },
+      {
         accessorKey: "amount",
         header: "Amount",
         cell: ({ row }) => (
@@ -262,6 +334,15 @@ export default function TransactionsPage() {
         ),
       },
       {
+        accessorKey: "created_at",
+        header: "Created At",
+        cell: ({ row }) => (
+          <span className="whitespace-nowrap font-mono text-xs text-slate-500">
+            {new Date(row.original.created_at).toLocaleString()}
+          </span>
+        ),
+      },
+      {
         id: "actions",
         header: "Actions",
         enableSorting: false,
@@ -269,15 +350,16 @@ export default function TransactionsPage() {
           const tx = row.original;
           const isOwner = user?.id === tx.created_by;
           return (
-            <div className="flex items-center gap-1.5">
-              <Button
-                size="sm"
-                variant="ghost"
+            <div className="flex items-center gap-2.5">
+              <button
+                type="button"
                 onClick={() => setDetailTxId(tx.id)}
                 title="View details & timeline"
+                className="inline-flex items-center gap-1 text-xs font-medium text-slate-600 hover:text-slate-900 hover:underline cursor-pointer"
               >
-                <Eye className="h-3.5 w-3.5 text-slate-600" />
-              </Button>
+                <Eye className="h-3.5 w-3.5" />
+                Detail
+              </button>
               {tx.status === "draft" && isOwner && hasPermission("transaction.update") && (
                 <Button
                   size="sm"
@@ -318,29 +400,28 @@ export default function TransactionsPage() {
                 !isOwner &&
                 hasPermission("transaction.approve") && (
                   <>
-                    <Button
-                      size="sm"
-                      variant="primary"
+                    <button
+                      type="button"
                       onClick={() => handleAction(() => approveTransaction(tx.id))}
                       title="Approve"
+                      className="inline-flex items-center gap-1 text-xs font-medium text-emerald-700 hover:text-emerald-900 hover:underline cursor-pointer"
                     >
-                      <Check className="h-3.5 w-3.5 mr-1" />
+                      <Check className="h-3.5 w-3.5" />
                       Approve
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="danger"
+                    </button>
+                    <button
+                      type="button"
                       onClick={() => {
-                        const reason = window.prompt("Rejection reason (min 3 chars):");
-                        if (reason && reason.trim().length >= 3) {
-                          handleAction(() => rejectTransaction(tx.id, reason.trim()));
-                        }
+                        setRejectTx(tx);
+                        setRejectReason("");
+                        setRejectError(null);
                       }}
                       title="Reject"
+                      className="inline-flex items-center gap-1 text-xs font-medium text-red-600 hover:text-red-800 hover:underline cursor-pointer"
                     >
-                      <X className="h-3.5 w-3.5 mr-1" />
+                      <X className="h-3.5 w-3.5" />
                       Reject
-                    </Button>
+                    </button>
                   </>
                 )}
 
@@ -384,23 +465,61 @@ export default function TransactionsPage() {
         )}
       </div>
 
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-        <div className="rounded-lg border border-slate-200 bg-white p-3.5">
-          <p className="text-xs text-slate-500">Total Records</p>
-          <p className="mt-1 text-xl font-bold text-slate-900">{kpi.total}</p>
-        </div>
-        <div className="rounded-lg border border-slate-200 bg-white p-3.5">
-          <p className="text-xs text-slate-500">Pending Approval</p>
-          <p className="mt-1 text-xl font-bold text-amber-600">{kpi.pending}</p>
-        </div>
-        <div className="rounded-lg border border-slate-200 bg-white p-3.5">
-          <p className="text-xs text-slate-500">Approved</p>
-          <p className="mt-1 text-xl font-bold text-emerald-600">{kpi.approved}</p>
-        </div>
-        <div className="rounded-lg border border-slate-200 bg-white p-3.5">
-          <p className="text-xs text-slate-500">Drafts</p>
-          <p className="mt-1 text-xl font-bold text-slate-700">{kpi.drafts}</p>
-        </div>
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+        {isSummaryLoading
+          ? Array.from({ length: 6 }).map((_, idx) => (
+              <div
+                key={`kpi-skeleton-${idx}`}
+                className="animate-pulse rounded-lg border border-slate-200 bg-white p-3.5"
+              >
+                <div className="h-3 w-20 rounded bg-slate-200" />
+                <div className="mt-2 h-6 w-24 rounded bg-slate-200" />
+                <div className="mt-3 space-y-1.5 border-t border-slate-100 pt-2">
+                  <div className="h-2.5 w-full rounded bg-slate-100" />
+                  <div className="h-2.5 w-full rounded bg-slate-100" />
+                  <div className="h-2.5 w-full rounded bg-slate-100" />
+                  <div className="h-2.5 w-full rounded bg-slate-100" />
+                </div>
+              </div>
+            ))
+          : [
+              { key: "all", label: "Total Records", value: kpi.total, color: "text-slate-900" },
+              { key: "draft", label: "Draft", value: kpi.drafts, color: "text-slate-700" },
+              { key: "pending", label: "Pending", value: kpi.pending, color: "text-amber-600" },
+              { key: "approved", label: "Approved", value: kpi.approved, color: "text-emerald-600" },
+              { key: "rejected", label: "Rejected", value: kpi.rejected, color: "text-red-600" },
+              { key: "cancelled", label: "Cancelled", value: kpi.cancelled, color: "text-zinc-600" },
+            ].map((card) => {
+              const cat = kpi.categories[card.key];
+              return (
+                <div key={card.key} className="rounded-lg border border-slate-200 bg-white p-3.5">
+                  <p className="text-xs font-medium text-slate-500">{card.label}</p>
+                  <p className={`mt-1 text-xl font-bold tabular-nums ${card.color}`}>
+                    {card.value.toLocaleString()}
+                  </p>
+                  {cat && (
+                    <div className="mt-2 space-y-0.5 border-t border-slate-100 pt-1.5 text-[10px] text-slate-500">
+                      <div className="flex justify-between">
+                        <span>Procurement</span>
+                        <span className="font-medium text-slate-700 tabular-nums">{cat.procurement.toLocaleString()}</span>
+                      </div>
+                      <div className="flex justify-between">
+                        <span>Vendor Payout</span>
+                        <span className="font-medium text-slate-700 tabular-nums">{cat.vendor_payout.toLocaleString()}</span>
+                      </div>
+                      <div className="flex justify-between">
+                        <span>Reimbursement</span>
+                        <span className="font-medium text-slate-700 tabular-nums">{cat.reimbursement.toLocaleString()}</span>
+                      </div>
+                      <div className="flex justify-between">
+                        <span>Operational</span>
+                        <span className="font-medium text-slate-700 tabular-nums">{cat.operational.toLocaleString()}</span>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
       </div>
 
       {actionError && (
@@ -414,8 +533,9 @@ export default function TransactionsPage() {
 
       <DataTable
         columns={columns}
-        data={data?.items ?? []}
+        data={visibleItems}
         isLoading={isLoading}
+        isFetching={isFetching}
         searchPlaceholder="Search ref or title..."
         onSearch={(s) => {
           setSearch(s);
@@ -432,18 +552,46 @@ export default function TransactionsPage() {
           setPage(1);
         }}
         filtersNode={
-          <TableFilters
-            filters={FILTER_DEFS}
-            values={filters}
-            onChange={(k, v) => {
-              setFilters((prev) => ({ ...prev, [k]: v }));
-              setPage(1);
-            }}
-            onClear={() => {
-              setFilters({});
-              setPage(1);
-            }}
-          />
+          <div className="flex flex-wrap items-center gap-2">
+            {isSuperadmin && (
+              <SearchableSelect
+                options={tenantOptions}
+                value={tenantFilter}
+                selectedLabel={tenantLabel}
+                onChange={(v, lbl) => {
+                  setTenantFilter(v);
+                  setTenantLabel(lbl ?? "");
+                  setPage(1);
+                }}
+                onSearchChange={setTenantSearch}
+                onLoadMore={() => fetchNextTenants()}
+                hasMore={Boolean(hasMoreTenants)}
+                isLoadingMore={isLoadingMoreTenants}
+                placeholder="All Tenants"
+              />
+            )}
+            <TableFilters
+              filters={FILTER_DEFS}
+              values={filters}
+              onChange={(k, v) => {
+                setFilters((prev) => ({ ...prev, [k]: v }));
+                setPage(1);
+              }}
+              onClear={() => {
+                setFilters({});
+                setPage(1);
+              }}
+            />
+            <DateRangePicker
+              startDate={startDate}
+              endDate={endDate}
+              onChange={(s, e) => {
+                setStartDate(s);
+                setEndDate(e);
+                setPage(1);
+              }}
+            />
+          </div>
         }
         serverPagination={{
           page,
@@ -714,6 +862,83 @@ export default function TransactionsPage() {
                 </div>
               </div>
             )}
+          </div>
+        </div>
+      )}
+
+      {rejectTx && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+          <div className="w-full max-w-md rounded-xl bg-white p-6 shadow-xl">
+            <div className="mb-4 flex items-center justify-between">
+              <div>
+                <h2 className="text-base font-bold text-slate-900">
+                  Reject Transaction
+                </h2>
+                <p className="font-mono text-xs text-slate-500">
+                  {rejectTx.reference_no} · {rejectTx.title}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setRejectTx(null)}
+                className="text-slate-400 hover:text-slate-600 cursor-pointer"
+              >
+                ✕
+              </button>
+            </div>
+
+            {rejectError && (
+              <div
+                role="alert"
+                className="mb-3 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700"
+              >
+                {rejectError}
+              </div>
+            )}
+
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                const trimmed = rejectReason.trim();
+                if (trimmed.length < 3) {
+                  setRejectError("Rejection reason must be at least 3 characters.");
+                  return;
+                }
+                setRejectError(null);
+                await handleAction(() => rejectTransaction(rejectTx.id, trimmed));
+                setRejectTx(null);
+              }}
+              className="space-y-4"
+            >
+              <div>
+                <label className="mb-1 block text-xs font-medium text-slate-700">
+                  Rejection Reason
+                </label>
+                <textarea
+                  rows={3}
+                  value={rejectReason}
+                  onChange={(e) => setRejectReason(e.target.value)}
+                  placeholder="Jelaskan alasan penolakan transaksi (min. 3 karakter)..."
+                  required
+                  minLength={3}
+                  maxLength={500}
+                  className="w-full rounded-md border border-slate-300 p-2.5 text-sm focus:border-rose-500 focus:outline-none"
+                />
+              </div>
+
+              <div className="flex justify-end gap-2">
+                <Button
+                  type="button"
+                  variant="secondary"
+                  onClick={() => setRejectTx(null)}
+                >
+                  Cancel
+                </Button>
+                <Button type="submit" variant="danger">
+                  Confirm Reject
+                </Button>
+              </div>
+            </form>
           </div>
         </div>
       )}

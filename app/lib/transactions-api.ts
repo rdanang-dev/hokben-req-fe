@@ -14,6 +14,23 @@ export type TransactionCategory =
   | "vendor_payout"
   | "operational";
 
+export interface CategoryBreakdown {
+  procurement: number;
+  vendor_payout: number;
+  reimbursement: number;
+  operational: number;
+}
+
+export interface TransactionSummary {
+  total: number;
+  pending: number;
+  approved: number;
+  drafts: number;
+  rejected: number;
+  cancelled: number;
+  categories?: Record<string, CategoryBreakdown>;
+}
+
 export interface TransactionTimelineItem {
   action: string;
   actor_id: string;
@@ -25,6 +42,7 @@ export interface TransactionTimelineItem {
 export interface TransactionItem {
   id: string;
   tenant_id: string;
+  tenant_name?: string;
   created_by: string;
   created_by_name?: string;
   approved_by?: string;
@@ -73,16 +91,37 @@ export interface AuditLogItem {
   created_at: string;
 }
 
+export interface TenantItem {
+  id: string;
+  name: string;
+  slug: string;
+}
+
+export function listTenants(params?: {
+  page?: number;
+  per_page?: number;
+  search?: string;
+}): Promise<{ items: TenantItem[]; meta: PaginationMeta }> {
+  return fetchPaginated<TenantItem>("/tenants", params);
+}
+
 export function listTransactions(params: {
   page?: number;
   per_page?: number;
+  tenant_id?: string;
   status?: string;
   category?: string;
   search?: string;
+  start_date?: string;
+  end_date?: string;
   sort_by?: string;
   sort_dir?: string;
 }): Promise<{ items: TransactionItem[]; meta: PaginationMeta }> {
   return fetchPaginated<TransactionItem>("/transactions", params);
+}
+
+export function getTransactionSummary(tenantId?: string): Promise<TransactionSummary> {
+  return fetchOne<TransactionSummary>("/transactions/summary", tenantId ? { tenant_id: tenantId } : undefined);
 }
 
 export function getTransaction(id: string): Promise<TransactionItem> {
@@ -132,12 +171,28 @@ export function deleteTransaction(id: string): Promise<void> {
   return deleteData(`/transactions/${id}`);
 }
 
+export interface AuditLogSummary {
+  total: number;
+  auth_login: number;
+  tx_create: number;
+  tx_submit: number;
+  tx_approve: number;
+  tx_reject: number;
+  access_denied: number;
+}
+
+export function getAuditLogSummary(): Promise<AuditLogSummary> {
+  return fetchOne<AuditLogSummary>("/audit-logs/summary");
+}
+
 export function listAuditLogs(params: {
   page?: number;
   per_page?: number;
   action?: string;
   resource_type?: string;
   search?: string;
+  start_date?: string;
+  end_date?: string;
 }): Promise<{ items: AuditLogItem[]; meta: PaginationMeta }> {
   return fetchPaginated<AuditLogItem>("/audit-logs", params);
 }
