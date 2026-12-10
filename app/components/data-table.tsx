@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import {
   useReactTable,
   getCoreRowModel,
@@ -45,12 +45,22 @@ export function DataTable<TData, TValue>({
 }: DataTableProps<TData, TValue>) {
   const [searchInput, setSearchInput] = useState("");
   const [sorting, setSorting] = useState<SortingState>([]);
+  const onSearchRef = useRef(onSearch);
+  const prevSearchRef = useRef(searchInput);
 
   useEffect(() => {
-    if (!onSearch) return;
-    const timer = setTimeout(() => onSearch(searchInput), 300);
+    onSearchRef.current = onSearch;
+  }, [onSearch]);
+
+  useEffect(() => {
+    if (!onSearchRef.current) return;
+    if (prevSearchRef.current === searchInput) return;
+    const timer = setTimeout(() => {
+      prevSearchRef.current = searchInput;
+      onSearchRef.current?.(searchInput);
+    }, 300);
     return () => clearTimeout(timer);
-  }, [searchInput, onSearch]);
+  }, [searchInput]);
 
   const handleSortChange = useCallback(
     (updater: SortingState | ((old: SortingState) => SortingState)) => {
@@ -194,25 +204,46 @@ export function DataTable<TData, TValue>({
             of <span className="font-semibold">{pageCount}</span> ({serverPagination.total}{" "}
             total)
           </div>
-          <div className="flex items-center gap-2">
-            <Button
-              variant="secondary"
-              size="sm"
-              disabled={currentPageIndex <= 0}
-              onClick={() => serverPagination.onPageChange(currentPageIndex)}
-            >
-              <ChevronLeft className="h-4 w-4 mr-1" />
-              Prev
-            </Button>
-            <Button
-              variant="secondary"
-              size="sm"
-              disabled={currentPageIndex + 1 >= pageCount}
-              onClick={() => serverPagination.onPageChange(currentPageIndex + 2)}
-            >
-              Next
-              <ChevronRight className="h-4 w-4 ml-1" />
-            </Button>
+          <div className="flex items-center gap-3">
+            {serverPagination.onPageSizeChange && (
+              <label className="inline-flex items-center gap-1.5">
+                <span>Rows:</span>
+                <select
+                  aria-label="Rows per page"
+                  value={serverPagination.pageSize}
+                  onChange={(e) =>
+                    serverPagination.onPageSizeChange?.(Number(e.target.value))
+                  }
+                  className="h-8 rounded-md border border-slate-300 bg-white px-2 text-xs text-slate-800 focus:border-rose-500 focus:outline-none"
+                >
+                  {[10, 20, 50, 100].map((size) => (
+                    <option key={size} value={size}>
+                      {size}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+            <div className="flex items-center gap-2">
+              <Button
+                variant="secondary"
+                size="sm"
+                disabled={currentPageIndex <= 0}
+                onClick={() => serverPagination.onPageChange(currentPageIndex)}
+              >
+                <ChevronLeft className="h-4 w-4 mr-1" />
+                Prev
+              </Button>
+              <Button
+                variant="secondary"
+                size="sm"
+                disabled={currentPageIndex + 1 >= pageCount}
+                onClick={() => serverPagination.onPageChange(currentPageIndex + 2)}
+              >
+                Next
+                <ChevronRight className="h-4 w-4 ml-1" />
+              </Button>
+            </div>
           </div>
         </div>
       )}

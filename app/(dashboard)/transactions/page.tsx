@@ -6,6 +6,7 @@ import type { ColumnDef } from "@tanstack/react-table";
 import { z } from "zod";
 import { Plus, Check, X, Send, Trash2, Pencil, Ban } from "lucide-react";
 import { DataTable } from "../../components/data-table";
+import { HighlightText } from "../../components/highlight-text";
 import { TableFilters, type TableFilterDef } from "../../components/table-filters";
 import { Button } from "../../components/button";
 import { useAuth } from "../../lib/auth-context";
@@ -69,7 +70,7 @@ export default function TransactionsPage() {
   const { user, hasPermission } = useAuth();
 
   const [page, setPage] = useState(1);
-  const [pageSize] = useState(10);
+  const [pageSize, setPageSize] = useState(10);
   const [search, setSearch] = useState("");
   const [filters, setFilters] = useState<Record<string, string>>({});
   const [sortBy, setSortBy] = useState<string>("created_at");
@@ -196,7 +197,7 @@ export default function TransactionsPage() {
         header: "Reference",
         cell: ({ row }) => (
           <span className="font-mono text-xs font-semibold text-slate-900">
-            {row.original.reference_no}
+            <HighlightText text={row.original.reference_no} query={search} />
           </span>
         ),
       },
@@ -206,7 +207,9 @@ export default function TransactionsPage() {
         enableSorting: false,
         cell: ({ row }) => (
           <div>
-            <p className="font-medium text-slate-900">{row.original.title}</p>
+            <p className="font-medium text-slate-900">
+              <HighlightText text={row.original.title} query={search} />
+            </p>
             {row.original.created_by_name && (
               <p className="text-xs text-slate-500">By {row.original.created_by_name}</p>
             )}
@@ -338,7 +341,7 @@ export default function TransactionsPage() {
         },
       },
     ],
-    [user, hasPermission, handleAction, openEditModal]
+    [user, hasPermission, handleAction, openEditModal, search]
   );
 
   return (
@@ -427,6 +430,10 @@ export default function TransactionsPage() {
           pageSize,
           total: data?.meta.total ?? 0,
           onPageChange: setPage,
+          onPageSizeChange: (newSize) => {
+            setPageSize(newSize);
+            setPage(1);
+          },
         }}
       />
 

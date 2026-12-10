@@ -4,6 +4,7 @@ import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import type { ColumnDef } from "@tanstack/react-table";
 import { DataTable } from "../../components/data-table";
+import { HighlightText } from "../../components/highlight-text";
 import { TableFilters, type TableFilterDef } from "../../components/table-filters";
 import { listAuditLogs, type AuditLogItem } from "../../lib/transactions-api";
 
@@ -33,7 +34,7 @@ const AUDIT_FILTERS: TableFilterDef[] = [
 
 export default function AuditLogsPage() {
   const [page, setPage] = useState(1);
-  const [pageSize] = useState(20);
+  const [pageSize, setPageSize] = useState(20);
   const [search, setSearch] = useState("");
   const [filters, setFilters] = useState<Record<string, string>>({});
 
@@ -73,7 +74,9 @@ export default function AuditLogsPage() {
                 : "bg-slate-100 text-slate-800"
             }`}
           >
-            {row.original.action}
+            {row.original.action && (
+              <HighlightText text={row.original.action} query={search} />
+            )}
           </span>
         ),
       },
@@ -83,7 +86,7 @@ export default function AuditLogsPage() {
         enableSorting: false,
         cell: ({ row }) => (
           <span className="text-xs text-slate-700">
-            {row.original.actor_email || "-"}
+            <HighlightText text={row.original.actor_email || "-"} query={search} />
           </span>
         ),
       },
@@ -111,7 +114,7 @@ export default function AuditLogsPage() {
         ),
       },
     ],
-    []
+    [search]
   );
 
   return (
@@ -151,6 +154,10 @@ export default function AuditLogsPage() {
           pageSize,
           total: data?.meta.total ?? 0,
           onPageChange: setPage,
+          onPageSizeChange: (newSize) => {
+            setPageSize(newSize);
+            setPage(1);
+          },
         }}
       />
     </div>
